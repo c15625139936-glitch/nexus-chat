@@ -6,6 +6,8 @@
 //   - Realtime WS 连接鉴权用 supabase.auth.setSession({ access_token }) 没问题
 //   - 但 RPC / RLS 表查询仍必须用 createAnonClientWithToken() 硬塞 Authorization header
 //   - 本 hook 只管订阅 + 通知，补拉逻辑由调用方（messages 页面）用 listMessages 完成
+//   - 已读回执不走 Realtime（避免把订阅事件当成在线信号），
+//     改由专用 WS（useReadReceipts）与 HTTP 对账处理。
 
 'use client';
 
@@ -28,9 +30,12 @@ interface Props {
  * 每个 conversationId 只会创建一个 channel（Rule 7：禁止重复订阅）。
  * 组件 unmount 或 conversationId/accessToken 变化时自动 unsubscribe。
  */
-export function useRealtimeMessages({ conversationId, accessToken, onMessageInsert, onResync }: Props) {
-    const channelRef = useRef<any>(null);
-    const clientRef = useRef<any>(null);
+export function useRealtimeMessages({
+    conversationId,
+    accessToken,
+    onMessageInsert,
+    onResync,
+}: Props) {
     const resyncRef = useRef<(() => void) | undefined>(undefined);
 
     useEffect(() => {
@@ -48,7 +53,6 @@ export function useRealtimeMessages({ conversationId, accessToken, onMessageInse
         // createAnonClient() — 浏览器端，persistSession=false
         // realtime.setAuth 给 WS 连接鉴权（join payload 的 access_token）
         const client = createAnonClient();
-        clientRef.current = client;
         client.realtime.setAuth(accessToken);
 
         let hadSubscribed = false;
@@ -62,7 +66,7 @@ export function useRealtimeMessages({ conversationId, accessToken, onMessageInse
                     table: 'messages',
                     filter: `conversation_id=eq.${conversationId}`,
                 },
-                (payload: any) => {
+                (payload) => {
                     const newMsg = payload.new as MessageRow;
                     console.log('[Realtime] INSERT received:', newMsg?.seq, newMsg?.content);
                     if (newMsg) {
@@ -81,8 +85,6 @@ export function useRealtimeMessages({ conversationId, accessToken, onMessageInse
                 }
             });
 
-        channelRef.current = channel;
-
         // 回到前台时补齐（移动端切后台常被系统断连）
         const onVisible = () => {
             if (document.visibilityState === 'visible') resyncRef.current?.();
@@ -93,8 +95,6 @@ export function useRealtimeMessages({ conversationId, accessToken, onMessageInse
             // cleanup — Rule 7：unmount 时取消订阅
             document.removeEventListener('visibilitychange', onVisible);
             client.removeChannel(channel);
-            channelRef.current = null;
-            clientRef.current = null;
         };
         // 只在 conversationId / accessToken 变化时重建
         // eslint-disable-next-line react-hooks/exhaustive-deps

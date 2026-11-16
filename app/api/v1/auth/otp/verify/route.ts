@@ -6,7 +6,7 @@ import { NextResponse } from 'next/server';
 import { resolveRequestId, validateOrigin } from '@/services/api/request-context';
 import { err, httpStatusFor, ok } from '@/services/api/result';
 import { AuthError, verifyOtpAndCreateSession } from '@/services/auth/otp';
-import { buildRefreshCookie } from '@/services/auth/session';
+import { buildAccessCookie, buildRefreshCookie } from '@/services/auth/session';
 
 export const runtime = 'nodejs';
 
@@ -47,11 +47,22 @@ export async function POST(req: Request) {
             { headers: { 'x-request-id': requestId } },
         );
 
-        // HttpOnly cookie — 这是整个方案最关键的一行
+        // HttpOnly cookie — access 短期复用，refresh 用于到期后续期
+        const accessCookie = buildAccessCookie(
+            session.access_token,
+            session.expires_in,
+        );
         response.cookies.set(
-            buildRefreshCookie(session.refresh_token).name,
-            buildRefreshCookie(session.refresh_token).value,
-            buildRefreshCookie(session.refresh_token).options,
+            accessCookie.name,
+            accessCookie.value,
+            accessCookie.options,
+        );
+
+        const refreshCookie = buildRefreshCookie(session.refresh_token);
+        response.cookies.set(
+            refreshCookie.name,
+            refreshCookie.value,
+            refreshCookie.options,
         );
 
         return response;

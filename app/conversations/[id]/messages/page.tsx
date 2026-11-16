@@ -5,13 +5,16 @@ import { useParams, useRouter } from 'next/navigation';
 import {
     getConversation,
     getCurrentUser,
+    getMessageReceipts,
     listMessages,
     requestRealtimeSession,
     sendMessage,
+    type MessageReceiptSummary,
     type MessageRow,
 } from '@/services/auth/client';
 import { MessageList } from '@/components/chat/MessageList';
 import { useRealtimeMessages } from '@/components/chat/useRealtimeMessages';
+import { useReadReceipts } from '@/components/chat/useReadReceipts';
 
 export default function ConversationMessagesPage() {
     const params = useParams<{ id: string }>();
@@ -23,15 +26,37 @@ export default function ConversationMessagesPage() {
     const [realtimeToken, setRealtimeToken] = useState<string | null>(null);
 
     const [items, setItems] = useState<MessageRow[]>([]);
+    /** message_id → 聚合已读计数（V3 外壳；WS 实时水位线为主，这里补历史） */
+    const [receipts, setReceipts] = useState<Record<string, MessageReceiptSummary>>({});
     const [loading, setLoading] = useState(true);
     const [err, setErr] = useState<string | null>(null);
+    /** 会话已失效（refresh token 不可用）时，重试没有意义，应引导重新登录 */
+    const [needsLogin, setNeedsLogin] = useState(false);
     const [loadingMore, setLoadingMore] = useState(false);
     const [hasMore, setHasMore] = useState(false);
+    /** 已完成初始化的会话 ID；用于阻止切换会话瞬间把旧消息水位线上报给新会话 */
+    const [loadedConvId, setLoadedConvId] = useState<string | null>(null);
 
     const [input, setInput] = useState('');
     const [sending, setSending] = useState(false);
 
     const lastSeqRef = useRef<number>(0);
+
+    // —————— 0. 聚合已读计数（V3 外壳）——————
+    // 只拿自己消息的计数；WS 不可用或首次进入时用于补齐历史已读态。
+    const loadReceipts = useCallback(async () => {
+        const r = await getMessageReceipts(convId, { limit: 200 });
+        if (!r.ok || !r.data) return;
+        setReceipts(Object.fromEntries(
+            r.data.items.map((item) => [item.message_id, item]),
+        ));
+    }, [convId]);
+
+    // WS 鉴权过期后重新换取短期 token；token 变化会触发 hook 重连
+    const refreshRealtimeToken = useCallback(async () => {
+        const rt = await requestRealtimeSession();
+        if (rt.ok && rt.data) setRealtimeToken(rt.data.access_token);
+    }, []);
 
     // —————— 1. 初始化：拿用户 + 会话 + 首屏消息 + Realtime token ——————
     useEffect(() => {
@@ -41,6 +66,8 @@ export default function ConversationMessagesPage() {
         async function init() {
             setLoading(true);
             setErr(null);
+            setNeedsLogin(false);
+            setLoadedConvId(null);
 
             try {
                 // 并行拿 3 样东西
@@ -52,6 +79,16 @@ export default function ConversationMessagesPage() {
                 ]);
 
                 if (cancelled) return;
+
+                // 鉴权失效（cookie 缺失/refresh token 已作废）→ 交给页面引导重新登录
+                const authError = [me, conv, initialMsgs].find(
+                    (r) => !r.ok && (r.error?.code === 'UNAUTHORIZED' || r.error?.code === 'SESSION_EXPIRED'),
+                );
+                if (authError) {
+                    setNeedsLogin(true);
+                    setErr(authError.error?.message ?? '会话已失效，请重新登录');
+                    return;
+                }
 
                 if (!me.ok) throw new Error(me.error?.message ?? '获取用户失败');
                 if (!conv.ok) throw new Error(conv.error?.message ?? '获取会话失败');
@@ -71,9 +108,12 @@ export default function ConversationMessagesPage() {
                 } else {
                     console.warn('[Realtime] session 未获取:', realtime.error?.message);
                 }
-            } catch (e: any) {
+
+                setLoadedConvId(convId);
+                void loadReceipts();
+            } catch (e: unknown) {
                 if (!cancelled) {
-                    setErr(e?.message ?? '加载失败');
+                    setErr(e instanceof Error ? e.message : '加载失败');
                 }
             } finally {
                 if (!cancelled) setLoading(false);
@@ -82,10 +122,10 @@ export default function ConversationMessagesPage() {
 
         init();
         return () => { cancelled = true; };
-    }, [convId]);
+    }, [convId, loadReceipts]);
 
     // —————— 2. Realtime 订阅 ——————
-    const handleRealtimeInsert = useCallback(async (_payload: MessageRow) => {
+    const handleRealtimeInsert = useCallback(async () => {
         // Rule 7：收到 INSERT 通知后，按 after_seq 补拉一次
         // 不信任单条 payload.new，可能批量/漏/顺序问题
         const afterSeq = lastSeqRef.current;
@@ -107,14 +147,33 @@ export default function ConversationMessagesPage() {
 
     // 断线重连 / 回到前台：从本地最大 seq 增量补齐（Rule 7）
     const handleResync = useCallback(() => {
-        void handleRealtimeInsert({} as MessageRow);
+        void handleRealtimeInsert();
     }, [handleRealtimeInsert]);
+
+    // —————— 2.0 聚合已读计数：断线重连 / 回到前台时补齐 ——————
+    // —————— 2.1 已读回执：状态与上报逻辑独立于消息列表 ——————
+    const latestSeq = items.reduce((max, msg) => (msg.seq > max ? msg.seq : max), 0);
+    const { peerLastReadSeq, refresh: refreshReadState } = useReadReceipts({
+        conversationId: convId,
+        currentUserId,
+        latestSeq,
+        enabled: loadedConvId === convId && !err,
+        accessToken: realtimeToken,
+        onTokenExpired: () => { void refreshRealtimeToken(); },
+    });
+
+    // 重连对账：消息增量补齐 + 已读水位线 / 聚合计数重新拉取
+    const handleResyncAll = useCallback(() => {
+        handleResync();
+        void refreshReadState();
+        void loadReceipts();
+    }, [handleResync, refreshReadState, loadReceipts]);
 
     useRealtimeMessages({
         conversationId: convId,
         accessToken: realtimeToken,
         onMessageInsert: handleRealtimeInsert,
-        onResync: handleResync,
+        onResync: handleResyncAll,
     });
 
     // —————— 3. 加载更多历史 ——————
@@ -202,7 +261,13 @@ export default function ConversationMessagesPage() {
                 ) : err ? (
                     <div style={styles.center}>
                         <p style={{ color: '#dc2626', margin: 0 }}>{err}</p>
-                        <button onClick={() => window.location.reload()} style={styles.btn}>重试</button>
+                        {needsLogin ? (
+                            <button onClick={() => router.replace('/login')} style={styles.btn}>
+                                重新登录
+                            </button>
+                        ) : (
+                            <button onClick={() => window.location.reload()} style={styles.btn}>重试</button>
+                        )}
                     </div>
                 ) : (
                     <MessageList
@@ -211,6 +276,8 @@ export default function ConversationMessagesPage() {
                         loadingMore={loadingMore}
                         hasMore={hasMore}
                         onLoadMore={onLoadMore}
+                        peerLastReadSeq={peerLastReadSeq}
+                        receipts={receipts}
                     />
                 )}
             </div>

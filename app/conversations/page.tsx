@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useSession } from '@/components/auth/SessionProvider';
 import { ConversationItem, listConversations } from '@/services/auth/client';
 
@@ -15,7 +16,7 @@ export default function ConversationsPage() {
     useEffect(() => {
         if (authLoading) return;
         if (!user) return;
-        load();
+        void load();
     }, [authLoading, user]);
 
     async function load() {
@@ -42,7 +43,9 @@ export default function ConversationsPage() {
         }
     }
 
-    if (authLoading || loading) {
+    // 仅在有登录用户时才把页面级 loading 视为「加载中」；
+    // 未登录/鉴权失败时直接渲染下方状态，避免永久卡在加载中。
+    if (authLoading || (user !== null && loading)) {
         return (
             <main style={styles.shell}>
                 <div style={styles.center}>加载中...</div>
@@ -54,7 +57,7 @@ export default function ConversationsPage() {
             <main style={styles.shell}>
                 <div style={styles.center}>
                     <p>未登录</p>
-                    <a href="/login" style={styles.btn}>去登录</a>
+                    <Link href="/login" style={styles.btn}>去登录</Link>
                 </div>
             </main>
         );
@@ -74,19 +77,22 @@ export default function ConversationsPage() {
         <main style={styles.shell}>
             <header style={styles.header}>
                 <h1 style={styles.title}>消息</h1>
-                <a href="/conversations/new" style={styles.newBtn}>+</a>
+                <div style={styles.headerActions}>
+                    <Link href="/settings/privacy" style={styles.settingsLink}>隐私设置</Link>
+                    <Link href="/conversations/new" style={styles.newBtn}>+</Link>
+                </div>
             </header>
 
             {items.length === 0 ? (
                 <div style={styles.center}>
                     <p style={styles.empty}>还没有会话</p>
-                    <a href="/conversations/new" style={styles.btn}>发起第一个会话</a>
+                    <Link href="/conversations/new" style={styles.btn}>发起第一个会话</Link>
                 </div>
             ) : (
                 <ul style={styles.list}>
                     {items.map((item) => (
                         <li key={item.id} style={styles.item}>
-                            <a href={`/conversations/${item.id}/messages`} style={styles.itemLink}>
+                            <Link href={`/conversations/${item.id}/messages`} style={styles.itemLink}>
                                 <div style={styles.avatar}>
                                     {item.peer.name?.charAt(0)?.toUpperCase() ?? '?'}
                                 </div>
@@ -99,7 +105,7 @@ export default function ConversationsPage() {
                                         {item.last_message_preview ?? '开始聊天吧'}
                                     </p>
                                 </div>
-                            </a>
+                            </Link>
                         </li>
                     ))}
                     {cursor && (
@@ -146,6 +152,10 @@ const styles: Record<string, React.CSSProperties> = {
         borderBottom: '1px solid #e4e4e7',
     },
     title: { fontSize: 20, fontWeight: 600, margin: 0, color: '#18181b' },
+    headerActions: { display: 'flex', alignItems: 'center', gap: 12 },
+    settingsLink: {
+        fontSize: 13, color: '#52525b', textDecoration: 'none',
+    },
     newBtn: {
         width: 36, height: 36, borderRadius: 18, background: '#18181b', color: '#fff',
         fontSize: 22, display: 'flex', alignItems: 'center', justifyContent: 'center',

@@ -173,3 +173,81 @@ export async function listMessages(
         `/conversations/${encodeURIComponent(conversationId)}/messages${query ? `?${query}` : ''}`,
     );
 }
+
+// —————— Read Receipts ——————
+
+export interface ReadReceiptRecord {
+    conversation_id: string;
+    user_id: string;
+    /** 已读水位线：seq ≤ last_read_seq 的消息均视为已读 */
+    last_read_seq: number;
+    updated_at: string;
+}
+
+export interface ReadReceiptState {
+    my_last_read_seq: number;
+    peer_last_read_seq: number;
+}
+
+/** 读取会话双方的已读水位线（发送方据 peer_last_read_seq 展示「已读」） */
+export async function getReadReceiptState(conversationId: string) {
+    return request<ReadReceiptState>(
+        `/conversations/${encodeURIComponent(conversationId)}/read-receipts`,
+    );
+}
+
+/** 上报当前用户的已读水位线（单调递增，由服务端保证不回退） */
+export async function markConversationRead(
+    conversationId: string,
+    lastReadSeq: number,
+) {
+    return request<{ receipt: ReadReceiptRecord; receipts_enabled: boolean }>(
+        `/conversations/${encodeURIComponent(conversationId)}/read-receipts`,
+        {
+            method: 'POST',
+            body: JSON.stringify({ last_read_seq: lastReadSeq }),
+        },
+    );
+}
+
+/** 单条消息的聚合已读计数（只有计数，没有阅读者身份） */
+export interface MessageReceiptSummary {
+    message_id: string;
+    message_seq: number;
+    read_count: number;
+    member_count: number;
+}
+
+/**
+ * 拉取「我发出的消息」的聚合回执。
+ * 1:1 会话 read_count 恒为 0/1；群聊（本版本未启用）也只给计数。
+ */
+export async function getMessageReceipts(
+    conversationId: string,
+    opts: { after_seq?: number; limit?: number } = {},
+) {
+    const qs = new URLSearchParams();
+    if (opts.after_seq !== undefined) qs.set('after_seq', String(opts.after_seq));
+    if (opts.limit !== undefined) qs.set('limit', String(opts.limit));
+    const query = qs.toString();
+    return request<{ items: MessageReceiptSummary[] }>(
+        `/conversations/${encodeURIComponent(conversationId)}/receipts${query ? `?${query}` : ''}`,
+    );
+}
+
+// —————— 隐私设置 ——————
+
+/** 读取自己的已读回执开关 */
+export async function getReadReceiptSetting() {
+    return request<{ read_receipts_enabled: boolean }>('/users/me/privacy');
+}
+
+/** 更新已读回执开关（关闭时会清除历史已读水位） */
+export async function setReadReceiptsEnabled(enabled: boolean) {
+    return request<{
+        read_receipts_enabled: boolean;
+    }>('/users/me/privacy', {
+        method: 'PATCH',
+        body: JSON.stringify({ read_receipts_enabled: enabled }),
+    });
+}

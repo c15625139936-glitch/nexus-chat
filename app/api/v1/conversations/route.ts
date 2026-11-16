@@ -4,16 +4,24 @@
 import { NextResponse } from 'next/server';
 import { resolveRequestId, validateOrigin } from '@/services/api/request-context';
 import { err, httpStatusFor, ok } from '@/services/api/result';
-import { resolveAuth } from '@/services/auth/handler-auth';
+import { resolveAuth, type AuthContext } from '@/services/auth/handler-auth';
 import { ConvServiceError, createOrFindConversation, fetchConversations } from '@/services/conversations';
+import type { ApiErrorCode } from '@/types/api';
 
 export const runtime = 'nodejs';
 
+interface ErrorInfo {
+    code?: ApiErrorCode;
+    message?: string;
+    internal?: unknown;
+}
+
 // —————— 通用：auth 失败兜底 ——————
-function unauthResp(requestId: string, e: any) {
+function unauthResp(requestId: string, e: unknown) {
+    const info = e as ErrorInfo;
     return NextResponse.json(
-        err(e?.code ?? 'UNAUTHORIZED', e?.message ?? '未认证', requestId, e?.internal ?? e),
-        { status: httpStatusFor(e?.code ?? 'UNAUTHORIZED'), headers: { 'x-request-id': requestId } },
+        err(info.code ?? 'UNAUTHORIZED', info.message ?? '未认证', requestId, info.internal ?? e),
+        { status: httpStatusFor(info.code ?? 'UNAUTHORIZED'), headers: { 'x-request-id': requestId } },
     );
 }
 function originForbidden(requestId: string) {
@@ -28,12 +36,12 @@ export async function GET(req: Request) {
     const requestId = resolveRequestId(req.headers);
 
     let accessToken: string;
-    let writeCookie: ((res: any) => void) | null = null;
+    let writeCookie: AuthContext['writeCookie'] | null = null;
     try {
         const ctx = await resolveAuth();
         accessToken = ctx.accessToken;
         writeCookie = ctx.writeCookie;
-    } catch (e: any) {
+    } catch (e: unknown) {
         return unauthResp(requestId, e);
     }
 
@@ -71,12 +79,12 @@ export async function POST(req: Request) {
     if (!validateOrigin(origin)) return originForbidden(requestId);
 
     let accessToken: string;
-    let writeCookie: ((res: any) => void) | null = null;
+    let writeCookie: AuthContext['writeCookie'] | null = null;
     try {
         const ctx = await resolveAuth();
         accessToken = ctx.accessToken;
         writeCookie = ctx.writeCookie;
-    } catch (e: any) {
+    } catch (e: unknown) {
         return unauthResp(requestId, e);
     }
 

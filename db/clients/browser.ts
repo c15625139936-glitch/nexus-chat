@@ -5,15 +5,13 @@
 // 纯 Node 脚本（测试）用：传 null，自己 setSession / 不持久化
 // 浏览器 Client Component 用：单独创建实例，access_token 只存内存
 //
-// ⚠️ Realtime WS 路径修正：
-//   Supabase JS SDK 硬编码 realtimeUrl = ws://host/realtime/v1
-//   Phoenix Socket 自动在 endpoint 后拼 /websocket
-//   → 最终路径 = ws://host/realtime/v1/websocket ❌（404）
-//   但 Realtime v2.76.5 期望 /socket/websocket
-//   → 我们手动覆盖 realtime 实例的 endpoint 为 realtime/v1/socket
+// ⚠️ Realtime WS 路径：
+//   supabase-js 会以 `${url}/realtime/v1` 作为 endpoint，
+//   Phoenix Socket 再拼 `/websocket` → `ws://host/realtime/v1/websocket`。
+//   这正是当前 Realtime（v2.154.x）的期望路径，**不要**再手工改写 endpoint —
+//   历史版本曾把路径改成 `/realtime/v1/socket`，在 v2.154 下会 404。
 
 import { createClient } from '@supabase/supabase-js';
-import { RealtimeClient } from '@supabase/realtime-js';
 
 function getAnonCredentials() {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -25,19 +23,6 @@ function getAnonCredentials() {
 }
 
 /**
- * 用正确的 /socket endpoint 覆盖 SupabaseClient 内置的 realtime 实例。
- * SDK 默认拼 realtime/v1/websocket，但 Realtime v2.76.5 需要 realtime/v1/socket/websocket。
- */
-function patchRealtimeEndpoint<T extends { realtime: unknown }>(client: T, anonKey: string, url: string): T {
-    const realtimeUrl = new URL(url);
-    realtimeUrl.protocol = realtimeUrl.protocol.replace('http', 'ws');
-    realtimeUrl.pathname = '/realtime/v1/socket';
-    return Object.assign(client, {
-        realtime: new RealtimeClient(realtimeUrl.href, { params: { apikey: anonKey } }),
-    });
-}
-
-/**
  * 创建一个"无状态"的 anon client。
  * 默认 persistSession=false、autoRefreshToken=false — token 生命周期由调用方（session service）管理。
  * 这样避免了 @supabase/ssr 自动把 refresh token 写 cookie 的行为，
@@ -45,10 +30,9 @@ function patchRealtimeEndpoint<T extends { realtime: unknown }>(client: T, anonK
  */
 export function createAnonClient() {
     const { url, anon } = getAnonCredentials();
-    const client = createClient(url, anon, {
+    return createClient(url, anon, {
         auth: { persistSession: false, autoRefreshToken: false },
     });
-    return patchRealtimeEndpoint(client, anon, url);
 }
 
 /**
@@ -59,11 +43,10 @@ export function createAnonClient() {
  */
 export function createAnonClientWithToken(accessToken: string) {
     const { url, anon } = getAnonCredentials();
-    const client = createClient(url, anon, {
+    return createClient(url, anon, {
         auth: { persistSession: false, autoRefreshToken: false },
         global: {
             headers: { Authorization: `Bearer ${accessToken}` },
         },
     });
-    return patchRealtimeEndpoint(client, anon, url);
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { verifyOtp } from '@/services/auth/client';
 import { useSession } from '@/components/auth/SessionProvider';
 
@@ -51,9 +52,9 @@ export default function AuthCallbackPage() {
             <h1 style={h1}>{status === 'loading' ? '验证中...' : status === 'ok' ? '✅ 登录成功' : '❌ 登录失败'}</h1>
             <p style={{ color: status === 'err' ? '#dc2626' : '#71717a' }}>{msg}</p>
             {status === 'err' && (
-                <a href="/login" style={link}>
+                <Link href="/login" style={link}>
                     返回登录页
-                </a>
+                </Link>
             )}
         </main>
     );

@@ -15,12 +15,12 @@ export function resolveRequestId(headers: Headers): string {
  * - 同源请求：Origin header 为空（非浏览器或 fetch 没带 credentials）→ 允许
  * - 跨源请求：Origin 必须在白名单里
  * - 白名单可通过环境变量 NEXUS_ALLOWED_ORIGINS（逗号分隔）配置
- *   开发默认允许 http://localhost:3000 / http://127.0.0.1:3000
+ *   开发默认允许 http://localhost:3002 / http://127.0.0.1:3002
  */
 export function validateOrigin(origin: string | null, env: NodeJS.ProcessEnv = process.env): boolean {
     if (!origin) return true; // 非浏览器客户端，不强制 Origin
 
-    const raw = env.NEXUS_ALLOWED_ORIGINS ?? 'http://localhost:3000,http://127.0.0.1:3000';
+    const raw = env.NEXUS_ALLOWED_ORIGINS ?? 'http://localhost:3002,http://127.0.0.1:3002';
     const allowed = raw.split(',').map((s) => s.trim()).filter(Boolean);
     return allowed.includes(origin);
 }

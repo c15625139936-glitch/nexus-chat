@@ -1,6 +1,6 @@
 // Nexus Chat M2 · RPC 功能测试
 // 运行：npm run test -- tests/db/rpc.test.ts
-import { describe, it, before, after, beforeEach } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 
@@ -11,6 +11,11 @@ const DB_URL = process.env.TEST_DB_URL ?? 'postgresql://postgres:postgres@127.0.
 const USER_A = '00000000-0000-0000-0000-00000000000a';
 const USER_B = '00000000-0000-0000-0000-00000000000b';
 const USER_C = '00000000-0000-0000-0000-00000000000c'; // 第三者（非成员）
+const TEST_USERS: Array<[string, string]> = [
+    [USER_A, 'TestA'],
+    [USER_B, 'TestB'],
+    [USER_C, 'TestC'],
+];
 
 // set_config(..., true) 是 transaction-level，pg 在 implicit transaction 里每条 query 是独立事务
 // 改用 session-level (false) + SET ROLE 来保证跨 query 生效
@@ -25,9 +30,31 @@ describe('M2 RPC 功能测试', () => {
     before(async () => {
         pool = new Pool({ connectionString: DB_URL });
 
-        // 清旧数据：在一个事务里 DISABLE → DELETE → ENABLE，然后 DISCARD ALL 还回 pool
+        // 清理旧数据：在一个事务里 DISABLE → DELETE → ENABLE，然后 DISCARD ALL 还回 pool
         const client = await pool.connect();
         try {
+            // 确保固定测试用户存在（auth.users → 触发器同步 public.users）
+            for (const [id, name] of TEST_USERS) {
+                await client.query(
+                    `insert into auth.users (
+                        id, instance_id, aud, role, email, encrypted_password,
+                        email_confirmed_at, created_at, updated_at
+                     )
+                     values (
+                        $1, '00000000-0000-0000-0000-000000000000',
+                        'authenticated', 'authenticated', $2, '', now(), now(), now()
+                     )
+                     on conflict (id) do nothing`,
+                    [id, `${name.toLowerCase()}-${id.slice(-4)}@test.nexus`],
+                );
+                await client.query(
+                    `insert into public.users (id, name)
+                     values ($1, $2)
+                     on conflict (id) do nothing`,
+                    [id, name],
+                );
+            }
+
             await client.query(`BEGIN`);
             await client.query(`ALTER TABLE public.messages DISABLE TRIGGER trg_messages_deny_update`);
             await client.query(`ALTER TABLE public.messages DISABLE TRIGGER trg_messages_deny_delete`);
@@ -132,13 +159,14 @@ describe('M2 RPC 功能测试', () => {
                         `SELECT * FROM public.create_private_conversation($1::uuid)`,
                         [USER_A],
                     );
-                } catch (e: any) {
+                } catch (e: unknown) {
+                    const err = e as { message?: string; constraint?: string };
                     // 我们用 raise exception 不带 code，所以 message 就是 SELF_CHAT_DENIED
                     threw = true;
                     assert.ok(
-                        e.message?.includes('SELF_CHAT_DENIED') ||
-                        (e.constraint && e.constraint.includes('SELF_CHAT')),
-                        `应抛 SELF_CHAT_DENIED，实际：${e.message}`,
+                        err.message?.includes('SELF_CHAT_DENIED') ||
+                        (err.constraint && err.constraint.includes('SELF_CHAT')),
+                        `应抛 SELF_CHAT_DENIED，实际：${err.message}`,
                     );
                 }
                 assert.ok(threw, '自聊应抛异常');
@@ -249,11 +277,12 @@ describe('M2 RPC 功能测试', () => {
                         `SELECT * FROM public.send_message($1::uuid, $2, $3, 'text', 'content v2', null::uuid)`,
                         [convId, idem, 'hash-v2'],
                     );
-                } catch (e: any) {
+                } catch (e: unknown) {
+                    const err = e as { message?: string };
                     threw = true;
                     assert.ok(
-                        e.message?.includes('IDEMPOTENCY_CONFLICT'),
-                        `应抛 IDEMPOTENCY_CONFLICT，实际：${e.message}`,
+                        err.message?.includes('IDEMPOTENCY_CONFLICT'),
+                        `应抛 IDEMPOTENCY_CONFLICT，实际：${err.message}`,
                     );
                 }
                 assert.ok(threw, '同键不同负载应抛 IDEMPOTENCY_CONFLICT');
@@ -292,11 +321,12 @@ describe('M2 RPC 功能测试', () => {
                         )`,
                         [convId],
                     );
-                } catch (e: any) {
+                } catch (e: unknown) {
+                    const err = e as { message?: string };
                     threw = true;
                     assert.ok(
-                        e.message?.includes('CONVERSATION_NOT_FOUND') || e.message?.includes('not found'),
-                        `非成员应被拒绝，实际：${e.message}`,
+                        err.message?.includes('CONVERSATION_NOT_FOUND') || err.message?.includes('not found'),
+                        `非成员应被拒绝，实际：${err.message}`,
                     );
                 }
                 assert.ok(threw, '非成员调用应抛异常');

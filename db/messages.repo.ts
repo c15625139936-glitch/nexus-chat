@@ -57,7 +57,7 @@ export async function sendMessage(
     }
 
     const rows = Array.isArray(data) ? data : [];
-    const row = rows[0] as any;
+    const row = rows[0] as (MessageRow & { is_new?: boolean }) | undefined;
     if (!row?.id) {
         throw new Error('SEND_MESSAGE_NO_ROW');
     }
@@ -131,25 +131,17 @@ export async function listMessages(
             .limit(effectiveLimit + 1);
     }
 
-    const { data, error } = await query;
+    const { data, error } = await query.returns<MessageRow[]>();
     if (error) throw new Error(`LIST_MESSAGES_FAILED: ${error.message}`);
 
-    const rows = Array.isArray(data) ? data : [];
+    const rows: MessageRow[] = Array.isArray(data) ? data : [];
     const hasMore = rows.length > effectiveLimit;
     const trimmed = hasMore ? rows.slice(0, effectiveLimit) : rows;
 
-    // 类型归一化
-    const rawItems: MessageRow[] = trimmed.map((r: any) => ({
-        id: r.id,
-        conversation_id: r.conversation_id,
-        sender_id: r.sender_id,
+    // 类型归一化（PostgREST 的 bigint 可能以字符串返回）
+    const rawItems: MessageRow[] = trimmed.map((r) => ({
+        ...r,
         seq: Number(r.seq),
-        client_msg_id: r.client_msg_id,
-        payload_hash: r.payload_hash,
-        type: r.type,
-        content: r.content,
-        media_id: r.media_id,
-        created_at: r.created_at,
     }));
 
     // 历史模式（DESC）返回的是新→旧，UI 需要旧→新 → reverse

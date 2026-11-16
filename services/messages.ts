@@ -92,8 +92,8 @@ export async function sendMessageService(
             content: input.content,
             mediaId: input.media_id,
         }, accessToken);
-    } catch (e: any) {
-        const msg = (e?.message ?? '') as string;
+    } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
         // RPC raise exception 字符串 → 业务错误码
         if (msg.includes('NOT_AUTHENTICATED')) throw new MsgServiceError('UNAUTHORIZED', '未认证');
         if (msg.includes('CONVERSATION_NOT_FOUND')) throw new MsgServiceError('NOT_FOUND', '会话不存在');
@@ -131,8 +131,8 @@ export async function listMessagesService(
             after_seq: input.after_seq,
             limit: input.limit,
         });
-    } catch (e: any) {
-        const msg = (e?.message ?? '') as string;
+    } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
         if (msg.includes('NOT_AUTHENTICATED')) throw new MsgServiceError('UNAUTHORIZED', '未认证');
         if (msg.includes('LIST_MESSAGES_FAILED')) {
             console.error('[listMessagesService]', msg, e);
