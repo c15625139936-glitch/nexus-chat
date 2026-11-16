@@ -1,0 +1,51 @@
+{
+  "name": "nexus-chat",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "init": "npm install && npm run doctor",
+    "dev": "next dev -p 3000",
+    "dev:debug": "NODE_OPTIONS=--inspect next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "test": "node --test",
+    "test:watch": "node --test --watch",
+    "test:ci": "node --test",
+    "test:e2e": "playwright test",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --check .",
+    "format:write": "prettier --write .",
+    "doctor": "bash scripts/doctor.sh",
+    "db:start": "supabase start",
+    "db:stop": "supabase stop",
+    "db:reset": "supabase db reset",
+    "db:test": "supabase test db",
+    "db:types": "supabase gen types typescript --local > db/database.types.ts"
+  },
+  "dependencies": {
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.119.0",
+    "@tanstack/react-query": "^5.107.1",
+    "@tanstack/react-virtual": "^3.14.26",
+    "next": "^16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "ws": "^8.23.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "dotenv": "^18.0.10",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.4.6",
+    "pg": "^8.23.1",
+    "prettier": "^3.10.1",
+    "supabase": "^3.1.0",
+    "typescript": "^6.0.3"
+  }
+}
