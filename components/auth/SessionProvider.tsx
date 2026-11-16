@@ -34,18 +34,23 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const [error, setError] = useState<string | null>(null);
 
     const refresh = useCallback(async () => {
-        setLoading(true);
-        setError(null);
-        const r = await getCurrentUser();
-        if (r.ok && r.data) {
-            setUser(r.data.user);
-        } else {
-            setUser(null);
-            if (r.error?.code !== 'UNAUTHORIZED') {
-                setError(r.error?.message ?? '会话检查失败');
+        try {
+            const r = await getCurrentUser();
+            setError(null);
+            if (r.ok && r.data) {
+                setUser(r.data.user);
+            } else {
+                setUser(null);
+                if (r.error?.code !== 'UNAUTHORIZED') {
+                    setError(r.error?.message ?? '会话检查失败');
+                }
             }
+        } catch {
+            setUser(null);
+            setError('会话检查失败');
+        } finally {
+            setLoading(false);
         }
-        setLoading(false);
     }, []);
 
     const signOut = useCallback(async () => {
@@ -55,6 +60,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
     useEffect(() => {
+        // setState 发生在 refresh 内部 await 之后，但规则无法跨异步边界分析
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         refresh();
     }, [refresh]);
 

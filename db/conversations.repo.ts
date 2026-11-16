@@ -1,7 +1,7 @@
 // Nexus Chat — Conversations Repo
 // 所有对 conversations / members 的读写都经过这里，上层 service 不直接查表。
 
-import { createAnonClient, createAnonClientWithToken } from '@/db/clients/browser';
+import { createAnonClientWithToken } from '@/db/clients/browser';
 
 export interface ConversationRow {
     id: string;
@@ -24,6 +24,21 @@ export interface ConversationListItem {
     peer: { id: string; name: string; avatar_url: string | null } | null;
     // 游标用的稳定排序字段
     sort_key: string; // coalesce(last_message_at, created_at)
+}
+
+/** 列表/详情查询里 members 嵌套结构的形状 */
+interface ConversationMemberQueryRow {
+    user_id: string;
+    user: { id: string; name: string; avatar_url: string | null };
+}
+
+interface ConversationQueryRow {
+    id: string;
+    pair_key: string;
+    last_message_preview: string | null;
+    last_message_at: string | null;
+    created_at: string;
+    members?: ConversationMemberQueryRow[];
 }
 
 /** 调 create_private_conversation RPC 确保唯一会话 + 双方成员 */
@@ -95,13 +110,12 @@ export async function listConversations(
     const { data, error } = await query;
     if (error) throw new Error(`LIST_CONVS_FAILED: ${error.message}`);
 
-    const rows = Array.isArray(data) ? data : [];
+    const rows = (Array.isArray(data) ? data : []) as unknown as ConversationQueryRow[];
     const hasMore = rows.length > limit;
     const trimmed = hasMore ? rows.slice(0, limit) : rows;
 
-    const items: ConversationListItem[] = trimmed.map((row: any) => {
-        const members: Array<{ user_id: string; user: { id: string; name: string; avatar_url: string | null } }> =
-            row.members ?? [];
+    const items: ConversationListItem[] = trimmed.map((row) => {
+        const members = row.members ?? [];
         // peer = members 中不是 currentUserId 的那个（1:1 会话恰好 2 人）
         const peerEntry = members.find((m) => m.user_id !== currentUserId);
         const sortKey = row.last_message_at ?? row.created_at;
@@ -152,17 +166,17 @@ export async function getConversationDetail(
     if (error) throw new Error(`GET_CONV_FAILED: ${error.message}`);
     if (!data) return null; // RLS 自动过滤非成员 → null（伪装成 404）
 
-    const members: Array<{ user_id: string; user: { id: string; name: string; avatar_url: string | null } }> =
-        (data as any).members ?? [];
+    const detail = data as unknown as ConversationQueryRow;
+    const members = detail.members ?? [];
     const peerEntry = members.find((m) => m.user_id !== currentUserId);
     if (!peerEntry) return null; // 数据异常：单成员会话
 
     return {
-        id: data.id,
+        id: detail.id,
         peer: peerEntry.user,
-        last_message_preview: (data as any).last_message_preview,
-        last_message_at: (data as any).last_message_at,
-        created_at: (data as any).created_at,
+        last_message_preview: detail.last_message_preview,
+        last_message_at: detail.last_message_at,
+        created_at: detail.created_at,
     };
 }
 

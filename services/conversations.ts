@@ -65,10 +65,11 @@ export async function createOrFindConversation(
             id: conv.id,
             peer: { id: peer.user_id, name: peer.name, avatar_url: peer.avatar_url },
         };
-    } catch (e: any) {
-        console.error('[createOrFindConversation] UNEXPECTED:', e?.message, e);
-        if (e?.message === 'SELF_CHAT_DENIED') throw new ConvServiceError('BAD_REQUEST', '不能跟自己聊天');
-        if (e?.message === 'PEER_NOT_FOUND') throw new ConvServiceError('NOT_FOUND', '目标不存在');
+    } catch (e: unknown) {
+        const message = e instanceof Error ? e.message : String(e);
+        console.error('[createOrFindConversation] UNEXPECTED:', message, e);
+        if (message === 'SELF_CHAT_DENIED') throw new ConvServiceError('BAD_REQUEST', '不能跟自己聊天');
+        if (message === 'PEER_NOT_FOUND') throw new ConvServiceError('NOT_FOUND', '目标不存在');
         throw new ConvServiceError('INTERNAL_ERROR', '创建会话失败', e);
     }
 }

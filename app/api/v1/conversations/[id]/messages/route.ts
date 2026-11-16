@@ -5,16 +5,24 @@
 import { NextResponse } from 'next/server';
 import { resolveRequestId, validateOrigin } from '@/services/api/request-context';
 import { err, httpStatusFor, ok } from '@/services/api/result';
-import { resolveAuth } from '@/services/auth/handler-auth';
+import { resolveAuth, type AuthContext } from '@/services/auth/handler-auth';
 import { MsgServiceError, listMessagesService, sendMessageService } from '@/services/messages';
+import type { ApiErrorCode } from '@/types/api';
 
 export const runtime = 'nodejs';
 
+interface ErrorInfo {
+    code?: ApiErrorCode;
+    message?: string;
+    internal?: unknown;
+}
+
 // —————— 通用辅助 ——————
-function unauthResp(requestId: string, e: any) {
+function unauthResp(requestId: string, e: unknown) {
+    const info = e as ErrorInfo;
     return NextResponse.json(
-        err(e?.code ?? 'UNAUTHORIZED', e?.message ?? '未认证', requestId, e?.internal ?? e),
-        { status: httpStatusFor(e?.code ?? 'UNAUTHORIZED'), headers: { 'x-request-id': requestId } },
+        err(info.code ?? 'UNAUTHORIZED', info.message ?? '未认证', requestId, info.internal ?? e),
+        { status: httpStatusFor(info.code ?? 'UNAUTHORIZED'), headers: { 'x-request-id': requestId } },
     );
 }
 function originForbidden(requestId: string) {
@@ -30,10 +38,10 @@ function msgErrResp(requestId: string, e: unknown) {
             { status: httpStatusFor(e.code), headers: { 'x-request-id': requestId } },
         );
     }
-    const anyE = e as any;
+    const info = e as ErrorInfo;
     return NextResponse.json(
-        err(anyE?.code ?? 'INTERNAL_ERROR', anyE?.message ?? '未知错误', requestId, anyE?.internal ?? e),
-        { status: httpStatusFor(anyE?.code ?? 'INTERNAL_ERROR'), headers: { 'x-request-id': requestId } },
+        err(info.code ?? 'INTERNAL_ERROR', info.message ?? '未知错误', requestId, info.internal ?? e),
+        { status: httpStatusFor(info.code ?? 'INTERNAL_ERROR'), headers: { 'x-request-id': requestId } },
     );
 }
 
@@ -47,12 +55,12 @@ export async function POST(
     if (!validateOrigin(origin)) return originForbidden(requestId);
 
     let accessToken: string;
-    let writeCookie: ((res: any) => void) | null = null;
+    let writeCookie: AuthContext['writeCookie'] | null = null;
     try {
         const ctx = await resolveAuth();
         accessToken = ctx.accessToken;
         writeCookie = ctx.writeCookie;
-    } catch (e: any) {
+    } catch (e: unknown) {
         return unauthResp(requestId, e);
     }
 
@@ -64,9 +72,12 @@ export async function POST(
         );
     }
 
-    let body: any = {};
+    let body: Record<string, unknown> = {};
     try {
-        body = await req.json();
+        const parsed: unknown = await req.json();
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            body = parsed as Record<string, unknown>;
+        }
     } catch {
         return NextResponse.json(
             err('BAD_REQUEST', '请求体不是合法 JSON', requestId),
@@ -74,13 +85,18 @@ export async function POST(
         );
     }
 
-    if (!body.client_msg_id) {
+    const clientMsgId = body.client_msg_id;
+    if (typeof clientMsgId !== 'string' || !clientMsgId) {
         return NextResponse.json(
             err('BAD_REQUEST', '缺少 client_msg_id', requestId),
             { status: httpStatusFor('BAD_REQUEST'), headers: { 'x-request-id': requestId } },
         );
     }
-    if (!body.type || !['text', 'image', 'voice'].includes(body.type)) {
+    const messageType = body.type;
+    if (
+        typeof messageType !== 'string'
+        || !['text', 'image', 'voice'].includes(messageType)
+    ) {
         return NextResponse.json(
             err('BAD_REQUEST', 'type 必须是 text/image/voice', requestId),
             { status: httpStatusFor('BAD_REQUEST'), headers: { 'x-request-id': requestId } },
@@ -89,10 +105,10 @@ export async function POST(
 
     try {
         const result = await sendMessageService(id, {
-            client_msg_id: body.client_msg_id,
-            type: body.type,
-            content: body.content ?? '',
-            media_id: body.media_id,
+            client_msg_id: clientMsgId,
+            type: messageType as 'text' | 'image' | 'voice',
+            content: typeof body.content === 'string' ? body.content : '',
+            media_id: typeof body.media_id === 'string' ? body.media_id : undefined,
         }, accessToken);
         const response = NextResponse.json(ok({ message: result.message, is_new: result.is_new }), {
             headers: { 'x-request-id': requestId },
@@ -112,12 +128,12 @@ export async function GET(
     const requestId = resolveRequestId(req.headers);
 
     let accessToken: string;
-    let writeCookie: ((res: any) => void) | null = null;
+    let writeCookie: AuthContext['writeCookie'] | null = null;
     try {
         const ctx = await resolveAuth();
         accessToken = ctx.accessToken;
         writeCookie = ctx.writeCookie;
-    } catch (e: any) {
+    } catch (e: unknown) {
         return unauthResp(requestId, e);
     }
 

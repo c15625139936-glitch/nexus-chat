@@ -7,7 +7,7 @@ import { cookies } from 'next/headers';
 import { resolveRequestId, validateOrigin } from '@/services/api/request-context';
 import { err, httpStatusFor, ok } from '@/services/api/result';
 import { createAnonClient } from '@/db/clients/browser';
-import { buildClearCookie, extractRefreshToken } from '@/services/auth/session';
+import { ACCESS_COOKIE, REFRESH_COOKIE, buildClearCookie, extractRefreshToken } from '@/services/auth/session';
 
 export const runtime = 'nodejs';
 
@@ -38,7 +38,9 @@ export async function POST(req: Request) {
     }
 
     const response = NextResponse.json(ok({ logged_out: true }), { headers: { 'x-request-id': requestId } });
-    const clear = buildClearCookie();
-    response.cookies.set(clear.name, clear.value, clear.options);
+    for (const name of [REFRESH_COOKIE, ACCESS_COOKIE]) {
+        const clear = buildClearCookie(name);
+        response.cookies.set(clear.name, clear.value, clear.options);
+    }
     return response;
 }
