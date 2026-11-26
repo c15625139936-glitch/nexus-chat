@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { verifyOtp } from '@/services/auth/client';
 import { useSession } from '@/components/auth/SessionProvider';
 
@@ -12,6 +13,7 @@ import { useSession } from '@/components/auth/SessionProvider';
  * → refresh session → 跳首页。
  */
 export default function AuthCallbackPage() {
+    const router = useRouter();
     const { refresh } = useSession();
     const [status, setStatus] = useState<'loading' | 'ok' | 'err'>('loading');
     const [msg, setMsg] = useState('正在验证登录...');
@@ -40,12 +42,11 @@ export default function AuthCallbackPage() {
             setStatus('ok');
             setMsg('登录成功，跳转首页...');
             setTimeout(() => {
-                window.location.href = '/';
+                router.push('/');
             }, 500);
         }
-
         run();
-    }, [refresh]);
+    }, [router,refresh]);
 
     return (
         <main style={center}>

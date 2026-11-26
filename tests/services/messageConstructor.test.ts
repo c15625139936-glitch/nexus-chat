@@ -4,7 +4,8 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { constructMessage, type Message } from '../../services/messageConstructor';
+import { constructMessage } from '../../services/messageConstructor';
+
 
 const mockUserId = 'user-123';
 const mockConversationId = 'conv-456';

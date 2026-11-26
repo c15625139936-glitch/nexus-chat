@@ -9,25 +9,6 @@ const { Pool } = pg;
 
 const DB_URL = process.env.TEST_DB_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
 
-// 事务级测试辅助
-async function withTransaction<T>(client: pg.PoolClient, fn: () => Promise<T>): Promise<T> {
-    await client.query('BEGIN');
-    try {
-        const result = await fn();
-        await client.query('ROLLBACK');
-        return result;
-    } catch (e) {
-        await client.query('ROLLBACK');
-        throw e;
-    }
-}
-
-// 模拟 auth.uid()：Supabase Auth 内部把 auth.jwt() 里的 sub claim 设为 auth.uid()
-// 测试时直接 set_config request.jwt.claim.sub = 某个 uuid 即可
-async function setAuthUid(client: pg.PoolClient, uid: string) {
-    await client.query(`SELECT set_config('request.jwt.claim.sub', $1, true)`, [uid]);
-    await client.query(`SELECT set_config('role', 'authenticated', true)`);
-}
 
 describe('M2 数据库基础验证', () => {
     let pool: pg.Pool;
