@@ -11,6 +11,7 @@ const MAX_BATCH = 50;
 const MAX_BUFFERED_BYTES = 256 * 1024;
 const MAX_PENDING_MESSAGES = 4;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const log = createLogger('server/read-receipt-ws');
 
 interface AuthClient {
     auth: {
@@ -102,7 +103,6 @@ export function createReadReceiptServer(options: ServerOptions = {}) {
     const wss = new WebSocketServer({ server: httpServer, maxPayload: 16 * 1024 });
     const connections = new Set<ConnectionState>();
     const byUser = new Map<string, Set<WebSocket>>();
-    const log = createLogger('server/read-receipt-ws');
 
 
     function send(socket: WebSocket, payload: Record<string, unknown>): boolean {
@@ -354,7 +354,8 @@ export function createReadReceiptServer(options: ServerOptions = {}) {
 async function main() {
     const service = createReadReceiptServer();
     const port = await service.listen(Number(process.env.READ_WS_PORT ?? 3102), '0.0.0.0');
-    console.log(`[read-receipt-ws] listening on ${port}`);
+    log.info('ws:listening', { port });
+
 
     let stopping = false;
     const shutdown = async () => {
@@ -369,7 +370,10 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     main().catch((error) => {
-        console.error('[read-receipt-ws] startup failed', error);
-        process.exit(1);
+    log.error('ws:startup_failed', {
+        reason: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : null,
     });
+    process.exit(1);
+});
 }
