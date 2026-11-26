@@ -6,6 +6,10 @@
 // 不关心 HTTP、React、Supabase 客户端；依赖通过构造函数注入，便于单测。
 
 import type { ApiErrorCode } from '@/types/api';
+import { createLogger } from './logger';
+
+const log = createLogger('services/read-receipts');
+
 import type {
     ListReceiptsOptions,
     MarkReadResult,
@@ -244,7 +248,12 @@ export class ReadReceiptService {
             );
         }
 
-        console.error('[ReadReceiptService] UNEXPECTED:', message, error);
+                const rawErr = error instanceof Error ? error : undefined;
+        log.error('readReceiptService:unexpected', {
+            code: 'INTERNAL_ERROR',
+            reason: message,
+            stack: rawErr?.stack ?? null,
+        });
         return new ReadReceiptServiceError(
             'INTERNAL_ERROR',
             fallbackMessage,

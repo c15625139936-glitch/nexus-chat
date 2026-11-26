@@ -189,6 +189,15 @@ export async function listMessagesService(
     input: ListMessagesInput,
     accessToken: string,
 ): Promise<{ items: MessageRow[]; has_more: boolean }> {
+    const started = performance.now();
+
+    log.info('listMessagesService:enter', {
+        conversation_id: conversationId,
+        before_seq: input.before_seq,
+        after_seq: input.after_seq,
+        limit: input.limit,
+    });
+
     // 校验
     if (!isValidUUID(conversationId)) {
         throw new MsgServiceError('BAD_REQUEST', 'conversationId 格式不合法');
@@ -198,19 +207,37 @@ export async function listMessagesService(
     }
 
     try {
-        return await listMessages(conversationId, accessToken, {
+        const result = await listMessages(conversationId, accessToken, {
             before_seq: input.before_seq,
             after_seq: input.after_seq,
             limit: input.limit,
         });
+        log.info('listMessagesService:exit', {
+            conversation_id: conversationId,
+            items: result.items.length,
+            duration_ms: Math.round(performance.now() - started),
+        });
+        return result;
     } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : String(e);
-        if (msg.includes('NOT_AUTHENTICATED')) throw new MsgServiceError('UNAUTHORIZED', '未认证');
-        if (msg.includes('LIST_MESSAGES_FAILED')) {
-            console.error('[listMessagesService]', msg, e);
-            throw new MsgServiceError('INTERNAL_ERROR', '查询消息失败', e);
+        const rawErr = e instanceof Error ? e : undefined;
+
+        if (msg.includes('NOT_AUTHENTICATED')) {
+            log.warn('listMessagesService:rejected', {
+                conversation_id: conversationId,
+                code: 'UNAUTHORIZED',
+                duration_ms: Math.round(performance.now() - started),
+            });
+            throw new MsgServiceError('UNAUTHORIZED', '未认证');
         }
-        console.error('[listMessagesService] UNEXPECTED:', msg, e);
+
+        log.error('listMessagesService:failed', {
+            conversation_id: conversationId,
+            code: 'INTERNAL_ERROR',
+            reason: msg,
+            stack: rawErr?.stack ?? null,
+            duration_ms: Math.round(performance.now() - started),
+        });
         throw new MsgServiceError('INTERNAL_ERROR', '查询消息失败', e);
     }
 }

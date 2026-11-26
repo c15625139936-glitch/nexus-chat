@@ -5,6 +5,10 @@ import { findUserByEmail, findUserByPhone, normalizePhone } from '@/db/identitie
 import { createConversation, getConversationDetail, listConversations } from '@/db/conversations.repo';
 import { createAnonClient } from '@/db/clients/browser';
 import type { ApiErrorCode } from '@/types/api';
+import { createLogger } from './logger';
+
+const log = createLogger('services/conversations');
+
 
 export class ConvServiceError extends Error {
     constructor(
@@ -65,14 +69,29 @@ export async function createOrFindConversation(
             id: conv.id,
             peer: { id: peer.user_id, name: peer.name, avatar_url: peer.avatar_url },
         };
-    } catch (e: unknown) {
+        } catch (e: unknown) {
         const message = e instanceof Error ? e.message : String(e);
-        console.error('[createOrFindConversation] UNEXPECTED:', message, e);
-        if (message === 'SELF_CHAT_DENIED') throw new ConvServiceError('BAD_REQUEST', '不能跟自己聊天');
-        if (message === 'PEER_NOT_FOUND') throw new ConvServiceError('NOT_FOUND', '目标不存在');
+        const rawErr = e instanceof Error ? e : undefined;
+
+        if (message === 'SELF_CHAT_DENIED') {
+            log.warn('createOrFindConversation:rejected', { code: 'BAD_REQUEST' });
+            throw new ConvServiceError('BAD_REQUEST', '不能跟自己聊天');
+        }
+        if (message === 'PEER_NOT_FOUND') {
+            log.warn('createOrFindConversation:rejected', { code: 'NOT_FOUND' });
+            throw new ConvServiceError('NOT_FOUND', '目标不存在');
+        }
+
+        log.error('createOrFindConversation:failed', {
+            code: 'INTERNAL_ERROR',
+            reason: message,
+            stack: rawErr?.stack ?? null,
+        });
         throw new ConvServiceError('INTERNAL_ERROR', '创建会话失败', e);
     }
 }
+
+
 
 /** 会话列表（keyset 游标） */
 export async function fetchConversations(
