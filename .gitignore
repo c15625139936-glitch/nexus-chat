@@ -12,3 +12,6 @@ build
 
 # Supabase 本地临时状态与生成的 secrets，不入库
 supabase/.temp/
+
+# TypeScript 增量构建缓存
+*.tsbuildinfo
