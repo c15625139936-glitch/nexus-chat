@@ -3,6 +3,9 @@ import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { createAnonClientWithToken } from '../db/clients/browser.ts';
 import { validateOrigin } from '../services/api/request-context.ts';
+import { randomUUID } from 'node:crypto';
+import { runWithRequestId, createLogger } from '../services/logger.ts';
+
 
 const MAX_BATCH = 50;
 const MAX_BUFFERED_BYTES = 256 * 1024;
@@ -52,6 +55,7 @@ interface ReadSyncRow {
 
 interface ConnectionState {
     socket: WebSocket;
+    requestId: string;
     userId: string | null;
     client: AuthClient | null;
     queue: Promise<void>;
@@ -98,6 +102,8 @@ export function createReadReceiptServer(options: ServerOptions = {}) {
     const wss = new WebSocketServer({ server: httpServer, maxPayload: 16 * 1024 });
     const connections = new Set<ConnectionState>();
     const byUser = new Map<string, Set<WebSocket>>();
+    const log = createLogger('server/read-receipt-ws');
+
 
     function send(socket: WebSocket, payload: Record<string, unknown>): boolean {
         if (socket.readyState !== WebSocket.OPEN) return false;
@@ -161,6 +167,7 @@ export function createReadReceiptServer(options: ServerOptions = {}) {
         }
 
         state.userId = data.user.id;
+        log.info('ws:authenticated', { user_id: state.userId });
         state.client = client;
         clearTimeout(state.authTimer);
         const sockets = byUser.get(state.userId) ?? new Set<WebSocket>();
@@ -192,6 +199,7 @@ export function createReadReceiptServer(options: ServerOptions = {}) {
             items: rows.map(publicReceipt),
         });
         broadcastChanged(rows);
+        log.info('ws:mark_read', { ack_id: ackId, items: rows.length });
     }
 
     async function syncRead(state: ConnectionState, message: ClientMessage) {
@@ -223,6 +231,7 @@ export function createReadReceiptServer(options: ServerOptions = {}) {
                 peer_read_at: row.peer_read_at,
             })),
         });
+        log.info('ws:sync_read', { request_id: requestId, items: rows.length });
     }
 
     function enqueue(state: ConnectionState, message: ClientMessage) {
@@ -233,15 +242,23 @@ export function createReadReceiptServer(options: ServerOptions = {}) {
         state.pending += 1;
         state.queue = state.queue.then(async () => {
             if (state.socket.readyState !== WebSocket.OPEN) return;
-            if (!state.userId) {
-                await authenticate(state, message);
-                return;
-            }
-            if (message.type === 'read.mark.batch') await markRead(state, message);
-            else if (message.type === 'read.sync') await syncRead(state, message);
-            else sendError(state.socket, 'UNKNOWN_EVENT', '不支持的事件类型');
+            // 帧级关联 id：mark 用 ack_id，sync 用 request_id，auth/其他回退到连接 id
+            const frameId = correlationId(message.request_id ?? message.ack_id) ?? state.requestId;
+            await runWithRequestId(frameId, async () => {
+                if (!state.userId) {
+                    await authenticate(state, message);
+                    return;
+                }
+                if (message.type === 'read.mark.batch') await markRead(state, message);
+                else if (message.type === 'read.sync') await syncRead(state, message);
+                else sendError(state.socket, 'UNKNOWN_EVENT', '不支持的事件类型');
+            });
         }).catch((error: unknown) => {
             sendError(state.socket, 'INTERNAL_ERROR', error instanceof Error ? error.message : '未知错误');
+            log.error('ws:handler_failed', {
+                reason: error instanceof Error ? error.message : '未知错误',
+                stack: error instanceof Error ? error.stack : null,
+            });
         }).finally(() => {
             state.pending -= 1;
         });
@@ -255,6 +272,7 @@ export function createReadReceiptServer(options: ServerOptions = {}) {
 
         const state: ConnectionState = {
             socket,
+            requestId: randomUUID(),
             userId: null,
             client: null,
             queue: Promise.resolve(),
@@ -263,6 +281,7 @@ export function createReadReceiptServer(options: ServerOptions = {}) {
             authTimer: setTimeout(() => socket.close(4401, 'Authentication timeout'), 5000),
         };
         connections.add(state);
+        log.info('ws:connected', { request_id: state.requestId });
         socket.on('pong', () => { state.alive = true; });
         socket.on('message', (raw: RawData) => {
             let message: ClientMessage;
