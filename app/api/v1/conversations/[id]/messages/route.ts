@@ -4,6 +4,7 @@
 
 import { NextResponse } from 'next/server';
 import { resolveRequestId, validateOrigin } from '@/services/api/request-context';
+import { withRequestId, getRequestId } from '@/services/api/with-request-id';
 import { err, httpStatusFor, ok } from '@/services/api/result';
 import { resolveAuth, type AuthContext } from '@/services/auth/handler-auth';
 import { MsgServiceError, listMessagesService, sendMessageService } from '@/services/messages';
@@ -46,11 +47,11 @@ function msgErrResp(requestId: string, e: unknown) {
 }
 
 // —————— POST 发送 ——————
-export async function POST(
+export const POST = withRequestId(async (
     req: Request,
     { params }: { params: Promise<{ id: string }> },
-) {
-    const requestId = resolveRequestId(req.headers);
+) => {
+    const requestId = getRequestId() ?? resolveRequestId(req.headers);
     const origin = req.headers.get('origin');
     if (!validateOrigin(origin)) return originForbidden(requestId);
 
@@ -118,14 +119,15 @@ export async function POST(
     } catch (e) {
         return msgErrResp(requestId, e);
     }
-}
+});
+
 
 // —————— GET 历史 / 增量 ——————
-export async function GET(
+export const GET = withRequestId(async (
     req: Request,
     { params }: { params: Promise<{ id: string }> },
-) {
-    const requestId = resolveRequestId(req.headers);
+) => {
+    const requestId = getRequestId() ?? resolveRequestId(req.headers);
 
     let accessToken: string;
     let writeCookie: AuthContext['writeCookie'] | null = null;
@@ -223,4 +225,4 @@ export async function GET(
     } catch (e) {
         return msgErrResp(requestId, e);
     }
-}
+});
