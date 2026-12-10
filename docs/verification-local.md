@@ -61,3 +61,47 @@
 - 生产环境的 Magic Link 真实邮件投递（本地走 BFF 直接返回 `token_hash`）。
 - HTTPS / `wss://` 下的跨域与 Origin 白名单（依赖 `NEXUS_ALLOWED_ORIGINS`）。
 - 多副本 WS 的跨实例广播（当前单实例，无 Redis pub/sub）。
+## 两个实时性缺陷（已修复）
+
+首次在浏览器里做双窗口验证时，已读状态表现为「必须手动刷新才更新」。服务端持久化是正确的，问题在客户端。定位过程记录在这里，因为它是一个「单元测试全绿、接线却是断的」的典型案例。
+
+### 缺陷 1：乐观更新污染了「服务端已确认」水位线
+
+`useReadReceipts` 里有两个本该分开的水位线，实际共用了同一个变量 `confirmedRef`：
+
+```js
+// markRead：为了让 UI 立刻显示已读，先推进本地水位
+candidateRef.current = Math.max(candidateRef.current, seq);
+advanceOwn(seq);          // confirmedRef = seq
+scheduleFlush();          // 走 WebSocket
+
+// flush：发包前又用 confirmedRef 判断是否需要上报
+const seq = candidateRef.current;
+if (seq <= confirmedRef.current) return;   // 恒成立，永远 return
+```
+
+`advanceOwn` 是乐观更新，代表「UI 认为自己已读」；`flush` 需要的是「服务端已确认」。两者混用后，`flush` 永远认为已经确认过，**WebSocket 那条路一次都没有真正发过包**。函数名与注释都写得没错，错在复用了一个变量的两种语义。
+
+修复：新增 `ackedRef`，只在收到 `read.ack`、`read.sync.result` 或 HTTP 上报成功后推进；`flush` 改比对 `ackedRef`。
+
+### 缺陷 2：HTTP 兜底路径不触发广播
+
+`markRead` 在 WS 未就绪时会退化到 `markReadViaHttp`，走 `POST /api/v1/conversations/[id]/read-receipts`。这条路由直接调用数据库 RPC，**不经过 3102 上的回执服务**，因此 `broadcastChanged()` 不会被调用，对端收不到 `read.receipt.batch` 推送，只能靠自己刷新时 `GET` 拉到新值。
+
+这解释了一个容易误判的现象：数据是对的、刷新就能看到，但实时推送缺失。当时的日志特征是 `POST .../read-receipts` 多次、`ws:mark_read` 零次。
+
+修复：页面加载瞬间的首次上报不再抢跑，改为在连接建立中先排队，`auth.ok` 后的 `sync.result` 触发补发；并加 2 秒兜底计时器，超过则退回 HTTP，避免把水位线丢在队列里。
+
+**遗留**：HTTP 兜底本身仍不广播（属于架构取舍）。修复后它只在 WS 完全不可用时触发，正常情况下所有上报都走 WS。若后续要彻底消除这个分支，需要让 HTTP 写路径回调回执服务的内部接口，或让回执服务订阅数据库变更。
+
+### 为什么 135 个测试没拦住
+
+`tests/ws/read-receipts.test.ts` 直接对服务端发送 `read.mark.batch` 帧，验证的是协议契约：鉴权、ACK、双向广播、重复高水位不重复广播、重连 sync 恢复。这层确实是正确的。断掉的是 React hook 到 WebSocket 之间的接线，测试覆盖不到那里。
+
+教训：协议层测试通过，不等于端到端链路的写入真的发生。浏览器里的双窗口验证不可省，而且要验证的是「不刷新就看到」，不是「刷新后能看到」——后者会被 HTTP 兜底掩盖。
+
+### 反向验证（修复后才成立）
+
+停掉 3102 端口上的回执服务，保留 Next：发消息后对端已读不再更新，且等待无恢复。重启服务并刷新，实时更新恢复。
+
+修复前这个测试是无效的——当时写操作走 HTTP，停不停 WS 结果一样，容易得出「WS 起作用了」的错误结论。

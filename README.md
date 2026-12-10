@@ -26,6 +26,32 @@ graph LR
 | [docs/mermaid-flow.md](docs/mermaid-flow.md) | 端到端流程图 |
 | [docs/nexus-chat-schema-audit.html](docs/nexus-chat-schema-audit.html) | 库表审计报告（浏览器打开） |
 
+## 演示
+
+![双端已读回执：左侧发送，右侧打开会话，状态由「未读」变为「已读」](docs/assets/demo.gif)
+
+上方为本地实录，未做剪辑：两个不共享 cookie 的浏览器会话分别登录两个邮箱，左侧 alice 发送消息，右侧 bob 打开同一会话后，左侧消息状态在 1 秒内从「未读」变为「已读」。这条链路走的是自建 WebSocket 服务（`:3102`），不是 Supabase Realtime——反向验证（停掉 WS 后已读不再更新）记录在 [docs/verification-local.md](docs/verification-local.md)。
+
+### 三分钟本地复现
+
+```bash
+npm install
+npx supabase start
+npx supabase db reset
+cp .env.example .env.local     # 把 npx supabase status 给出的两个 key 填进去
+npm run dev                    # 同时启动 Next.js :3002 与回执 WS :3102
+```
+
+然后用两个不共享 cookie 的浏览器会话（普通窗口 + 无痕窗口）分别登录两个邮箱，打开同一会话即可复现上方效果。
+
+无需真实收发邮件：非生产环境下 `POST /api/v1/auth/otp` 会直接把 `token_hash` 返回给前端，登录页自动填入并跳转到校验步骤。
+
+### 验证记录
+
+见 [docs/verification-local.md](docs/verification-local.md)，分三层记录：协议层 135 个测试、HTTP API 层 13 条断言、浏览器层正向与反向。
+
+> 尚未部署在线 Demo。本项目为双进程架构（Next.js + 独立 WebSocket 服务），WebSocket 无法运行在 Serverless 平台上，需要一台常驻主机；在补齐部署与密钥管理之前，不放临时链接以免失效。
+
 ## 技术栈
 
 - **框架**：Next.js 16（App Router）+ React 19，RSC + Client Component 混合
