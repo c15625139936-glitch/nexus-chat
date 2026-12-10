@@ -110,6 +110,10 @@ export function useReadReceipts({
     const httpInFlightRef = useRef(false);
     /** WS 是否已完成 auth 且空闲 */
     const wsReadyRef = useRef(false);
+    /** 服务端已确认的水位线：只有 ACK / sync / HTTP 成功才推进，乐观更新不碰它 */
+    const ackedRef = useRef(0);
+    /** WS 迟迟没完成鉴权时的兜底计时器 */
+    const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const wsRef = useRef<WebSocket | null>(null);
     const scheduleFlushRef = useRef<() => void>(() => {});
     const currentUserRef = useRef(currentUserId);
@@ -173,6 +177,7 @@ export function useReadReceipts({
             if (conversationIdRef.current !== targetConversationId) return;
 
             if (result.ok && result.data) {
+                ackedRef.current = Math.max(ackedRef.current, result.data.receipt.last_read_seq);
                 advanceOwn(result.data.receipt.last_read_seq);
             } else {
                 console.warn(
@@ -217,11 +222,24 @@ export function useReadReceipts({
         if (seq <= confirmedRef.current) return;
 
         candidateRef.current = Math.max(candidateRef.current, seq);
-        // 乐观更新：先让 UI 认为自己已读
+        // 乐观更新：UI 立刻显示自己已读。注意 confirmedRef 只是展示用，
+        // 不代表服务端确认，flush 必须比对 ackedRef。
         advanceOwn(seq);
 
-        if (wsReadyRef.current) {
+        // 优先走 WS：HTTP 兜底直连数据库、不经过回执服务，对端收不到推送。
+        const live = wsRef.current;
+        const usable = live !== null
+            && (live.readyState === WebSocket.CONNECTING || live.readyState === WebSocket.OPEN);
+        if (wsReadyRef.current || usable) {
             scheduleFlushRef.current();
+            // 兜底：WS 迟迟没完成鉴权（例如 token 失效）就退回 HTTP，别把水位线丢在这
+            if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
+            fallbackTimerRef.current = setTimeout(() => {
+                fallbackTimerRef.current = null;
+                if (candidateRef.current > ackedRef.current) {
+                    void markReadViaHttp(candidateRef.current);
+                }
+            }, 2000);
             return;
         }
         await markReadViaHttp(seq);
@@ -232,6 +250,7 @@ export function useReadReceipts({
         confirmedRef.current = 0;
         peerRef.current = 0;
         candidateRef.current = 0;
+        ackedRef.current = 0;
         if (!conversationId) return;
         // setState 发生在 refresh 内部 await 之后
         void refresh();
@@ -240,12 +259,8 @@ export function useReadReceipts({
     // —————— 6. 最新消息变化时自动上报（仅页面可见） ——————
     useEffect(() => {
         if (!enabled || latestSeq <= 0) return;
-        if (
-            typeof document !== 'undefined'
-            && document.visibilityState !== 'visible'
-        ) {
-            return;
-        }
+        // 已读语义 = 会话页已经拿到这条消息，不再要求窗口在前台。
+        // 否则对端窗口一旦被遮挡就永远不上报，只有刷新才能看到已读。
         void markRead(latestSeq);
     }, [enabled, latestSeq, markRead]);
 
@@ -294,17 +309,20 @@ export function useReadReceipts({
         const applyReceipt = (receipt: ServerReceipt) => {
             if (receipt.conversation_id !== conversationIdRef.current) return;
             const seq = Number(receipt.last_read_seq);
-            if (receipt.reader_id === currentUserRef.current) advanceOwn(seq);
-            else advancePeer(seq);
+            if (receipt.reader_id === currentUserRef.current) {
+                ackedRef.current = Math.max(ackedRef.current, seq);
+                advanceOwn(seq);
+            } else {
+                advancePeer(seq);
+            }
         };
 
         const flush = () => {
             if (disposed || !socket || socket.readyState !== WebSocket.OPEN) return;
             if (!authenticated || syncing || inFlight) return;
-            if (document.visibilityState !== 'visible') return;
 
             const seq = candidateRef.current;
-            if (seq <= confirmedRef.current) return;
+            if (seq <= ackedRef.current) return;
 
             inFlight = true;
             socket.send(JSON.stringify({
@@ -319,7 +337,7 @@ export function useReadReceipts({
         };
 
         const scheduleFlush = () => {
-            if (disposed || document.visibilityState !== 'visible') return;
+            if (disposed) return;
             if (flushTimer) clearTimeout(flushTimer);
             flushTimer = setTimeout(() => {
                 flushTimer = null;
@@ -383,6 +401,7 @@ export function useReadReceipts({
                     syncing = false;
                     for (const row of (message.items ?? []) as Array<Record<string, unknown>>) {
                         if (row.conversation_id !== conversationIdRef.current) continue;
+                        ackedRef.current = Math.max(ackedRef.current, Number(row.own_last_read_seq));
                         advanceOwn(Number(row.own_last_read_seq));
                         advancePeer(Number(row.peer_last_read_seq));
                     }
@@ -451,6 +470,7 @@ export function useReadReceipts({
             document.removeEventListener('visibilitychange', onVisible);
             if (reconnectTimer) clearTimeout(reconnectTimer);
             if (flushTimer) clearTimeout(flushTimer);
+            if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
             clearResponseTimer();
             if (scheduleFlushRef.current === scheduleFlush) {
                 scheduleFlushRef.current = () => {};
