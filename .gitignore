@@ -15,3 +15,13 @@ supabase/.temp/
 
 # TypeScript 增量构建缓存
 *.tsbuildinfo
+
+# 编辑器临时文件
+*.swp
+*.swo
+*~
+
+# Supabase 本地分支状态
+supabase/.branches/
+.claude/
+.trae-html-share-packages/
