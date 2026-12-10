@@ -126,6 +126,10 @@ npm run test:e2e       # Playwright（需 Web 已启动）
 npm run db:test        # pgTAP（如已配置）
 ```
 
+## 验证记录
+
+本地链路已按 [docs/verification-local.md](docs/verification-local.md) 分层验证：协议层 135 个测试、API 层 13 条断言、浏览器层正向与反向。
+
 ## 部署
 
 本项目是**两个进程**，不能只丢一个 Next.js 上去：
