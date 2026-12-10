@@ -48,6 +48,7 @@ describe('services/api/with-request-id', () => {
         });
 
         await wrapped(makeRequest({ 'x-request-id': 'x'.repeat(257) }), mockCtx);
+        assert.ok(seen);
         assert.match(seen as string, UUID_RE);
     });
 
